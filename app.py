@@ -254,16 +254,49 @@ def concat_rows(dfs):
     out = pd.concat(dfs, ignore_index=True)
     return normalize_cols(out)
 
+# def filter_rejected_rows(rejected_df: pd.DataFrame, exclude_refs: set) -> pd.DataFrame:
+#     # find ref col in rejected rows and filter
+#     ref_col = find_ref_col(rejected_df)
+#     mask = ~rejected_df[ref_col].astype(str).str.strip().isin(exclude_refs)
+#     filtered = rejected_df[mask].copy()
+#     # ensure canonical name
+#     if ref_col != "Reference_No":
+#         filtered = filtered.rename(columns={ref_col: "Reference_No"})
+#     filtered["Reference_No"] = filtered["Reference_No"].astype(str).str.strip()
+#     return filtered
+
 def filter_rejected_rows(rejected_df: pd.DataFrame, exclude_refs: set) -> pd.DataFrame:
-    # find ref col in rejected rows and filter
+    """
+    - Remove rows where Reference_No is blank/NaN/'nan' (as string).
+    - Make Reference_No unique (no repeats).
+    - Still exclude anything present in exclude_refs.
+    - Preserve all other columns/behaviour.
+    """
     ref_col = find_ref_col(rejected_df)
-    mask = ~rejected_df[ref_col].astype(str).str.strip().isin(exclude_refs)
-    filtered = rejected_df[mask].copy()
-    # ensure canonical name
+
+    # Normalize reference values for checks
+    ref_series = rejected_df[ref_col].astype(str).str.strip()
+
+    # 1) Drop invalid reference ids: empty, 'nan' (string), or actual NaN if any slipped through
+    valid_mask = (ref_series != "") & (ref_series.str.lower() != "nan")
+    # (If the column somehow contained real NaNs despite dtype=str)
+    valid_mask &= ~rejected_df[ref_col].isna()
+
+    # 2) Exclude references present in published/submission sets
+    keep_mask = valid_mask & ~ref_series.isin(exclude_refs)
+
+    filtered = rejected_df.loc[keep_mask].copy()
+
+    # Ensure canonical name
     if ref_col != "Reference_No":
         filtered = filtered.rename(columns={ref_col: "Reference_No"})
+
+    # Final clean & dedupe by Reference_No
     filtered["Reference_No"] = filtered["Reference_No"].astype(str).str.strip()
+    filtered = filtered.drop_duplicates(subset=["Reference_No"], keep="first")
+
     return filtered
+
 
 def sort_client_then_date(df: pd.DataFrame) -> pd.DataFrame:
     if "Client_ID" not in df.columns:
